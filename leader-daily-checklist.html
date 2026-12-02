@@ -192,6 +192,10 @@ input:focus,select:focus,textarea:focus{border-color:#906571}
 #headView .person{border-radius:13px;transition:border-color .15s,background .15s}
 #headView .person:not(.selected):hover{background:#f9f4f5;border-color:#dabdc5}
 #headView .person.selected{background:#702c37;border-color:#702c37}
+#headView .person.status-done,#headView .person.status-done:hover{background:#e7f4e9;border-color:#78b78a;color:#166534}
+#headView .person.status-done.selected{outline:2px solid #166534;outline-offset:1px}
+#headView .person.status-done .leaderStatus{background:#ddf4e3;color:#166534}
+#headView .person.status-done .leaderSaved{color:#166534}
 #headView .headActivity{padding:19px 22px}
 #headView .headActivity h3{font-size:18px;letter-spacing:-.025em}
 #headView .activityStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
@@ -579,7 +583,8 @@ function quietLiveRefresh(){
    [counts.active,counts.saved,counts.received,counts.submitted,counts.files].forEach((val,i)=>{if(stats[i])stats[i].textContent=String(val)});
    $('people').querySelectorAll('[data-person]').forEach(el=>{
     const leader=data.leaders.find(l=>l.id===el.dataset.person);if(!leader)return;
-    const c=leaderDailyCounts(leader,day),flag=c.absence&&c.absence.status!=='rejected'?'some':c.submitted===c.total&&c.total?'done':c.saved||c.ack?'some':'none';
+    const c=leaderDailyCounts(leader,day),flag=leaderReportFlag(c);
+    for(const state of ['done','some','none'])el.classList.toggle('status-'+state,flag===state);
     const chip=el.querySelector('.leaderStatus'),saved=el.querySelector('.leaderSaved');
     if(chip){chip.className='leaderStatus '+flag;chip.textContent=leader.active===false?'ARCHIVED':c.absence&&c.absence.status!=='rejected'?absenceLabel(c.absence):c.submitted===c.total&&c.total?'All tasks submitted':c.ack?'Acknowledged incomplete':c.received?'Proof: '+c.received+'/'+c.total+' tasks':c.saved?'Saved '+c.saved+'/'+c.total+' tasks':'No saved tasks'}
     if(saved){saved.textContent=c.submitted+'/'+c.total+' submitted · '+c.files+' uploaded file(s) · Last saved: '+(c.lastUpdate?new Date(c.lastUpdate).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'}):'—')}
@@ -674,6 +679,7 @@ function leaderDailyCounts(l,day){
  const lastUpdate=entries.filter(e=>e.updated_at).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)))[0]?.updated_at;
  return {total:tasks.length,submitted,received:taskCounts.received,saved,files,photos,lastUpdate,ack,absence};
 }
+function leaderReportFlag(c){return c.absence&&c.absence.status!=='rejected'?'some':c.total>0&&c.submitted===c.total?'done':c.saved||c.files||c.ack?'some':'none'}
 function renderHead(){
  renderReportPicker();
  let areas=[...new Set(data.leaders.filter(l=>l.active!==false).map(l=>l.area).filter(Boolean))].sort(),region=$('region').value;
@@ -689,10 +695,10 @@ function renderHead(){
  let visible=data.leaders.filter(l=>($('showArchivedLeaders').checked||l.active!==false)&&(!$('region').value||l.area===$('region').value));
  $('people').innerHTML=visible.map(l=>{
   const c=leaderDailyCounts(l,day);
-  const flag=c.absence&&c.absence.status!=='rejected'?'some':c.submitted&&c.submitted===c.total?'done':c.saved||c.files||c.ack?'some':'none';
+  const flag=leaderReportFlag(c);
   const label=l.active===false?'ARCHIVED':c.absence&&c.absence.status!=='rejected'?absenceLabel(c.absence):c.submitted===c.total&&c.total?'All tasks submitted':c.ack?'Acknowledged incomplete':c.received?'Proof: '+c.received+'/'+c.total+' tasks':c.saved?'Saved '+c.saved+'/'+c.total+' tasks':'No saved tasks';
   const recent=c.lastUpdate?new Date(c.lastUpdate).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'}):'—';
-  return '<button class="person '+(l.id===selected?'selected':'')+'" data-person="'+enc(l.id)+'"><strong>'+enc(l.name)+'</strong><small>'+enc(l.position)+' · '+enc(l.area)+'</small><span class="leaderStatus '+flag+'">'+enc(label)+'</span><span class="leaderSaved">'+c.submitted+'/'+c.total+' submitted · '+c.files+' uploaded file(s)<br>Last saved: '+enc(recent)+'</span></button>';
+  return '<button class="person status-'+flag+' '+(l.id===selected?'selected':'')+'" data-person="'+enc(l.id)+'"><strong>'+enc(l.name)+'</strong><small>'+enc(l.position)+' · '+enc(l.area)+'</small><span class="leaderStatus '+flag+'">'+enc(label)+'</span><span class="leaderSaved">'+c.submitted+'/'+c.total+' submitted · '+c.files+' uploaded file(s)<br>Last saved: '+enc(recent)+'</span></button>';
  }).join('')||'<p class="muted">No leaders match the selected region.</p>';
  document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>{
   if(b.dataset.person!==selected&&hasUnsavedChanges()&&!confirm('You have unsaved remarks, ratings, or evidence. Switch leaders and discard them?'))return;
@@ -1191,7 +1197,8 @@ async function renderHistory(){
   let submittedDays=0,missingDays=0,partialDays=0,upcoming=0;
   $('historyDays').innerHTML=Array.from({length:days},(_,i)=>{
    const d=period+'-'+String(i+1).padStart(2,'0'),recs=byDay.get(d)||[];
-   const submitted=recs.filter(e=>verifiedSubmission(e,historicalProof)).length,expected=Number(response.expected_task_counts?.[selected+'|'+d]??recs.length);
+   const live=d=== $('day').value&&d===today()?leaderDailyCounts(data.leaders.find(l=>l.id===selected),d):null;
+   const submitted=live?live.submitted:recs.filter(e=>verifiedSubmission(e,historicalProof)).length,expected=live?live.total:Number(response.expected_task_counts?.[selected+'|'+d]??recs.length);
    let label,klass;
    if(d>todayStr){label='Upcoming';klass='future';upcoming++}
    else if(attendanceFor(selected,d,response)){const stamp=attendanceFor(selected,d,response);label=attendanceLabel(stamp);klass=attendanceClasses[stamp.status];if(['rest_day','on_leave'].includes(stamp.status)){}else partialDays++}
@@ -1598,7 +1605,7 @@ function rpDates(a,b){let out=[],d=new Date(a+'T12:00:00'),last=new Date(b+'T12:
 function rpStatusFor(entries,proofFiles,expected,absence,ack,attendance){
  if(attendance)return attendanceLabel(attendance);
  if(absence&&absence.status!=='rejected')return absenceLabel(absence);
- if(!entries.some(e=>verifiedSubmission(e,proofFiles)))return 'No Report';
+ if(!entries.some(e=>verifiedSubmission(e,proofFiles)))return entries.some(e=>meaningful(e,proofFiles))||ack?'Draft / Incomplete':'No Report';
  const submitted=entries.filter(e=>verifiedSubmission(e,proofFiles)).length;
  if(!submitted)return 'Draft / Incomplete';
  return expected>0&&submitted===expected?'Submitted':'Partial';
