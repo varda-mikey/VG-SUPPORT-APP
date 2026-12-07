@@ -419,11 +419,11 @@ body.viewerMode .removeEvidence{display:none!important}
   <div class="approvedStatus">✓ ALL DAILY TASKS SUBMITTED</div>
   <h2 id="dailyA4Title">Thank you for your work today!</h2>
   <p>You have submitted all required tasks and photo proof. Your report is now pending Head review.</p>
-  <p><b>Download your A4 daily report and send it together with your time-out record.</b></p>
+  <p><b>Save your A4 daily report as an image and send it together with your time-out record. Photos only; videos are excluded.</b></p>
   <p id="dailyA4Info" class="muted"></p>
-  <div class="approvedActions"><button type="button" id="dailyA4Download" class="main">⬇ Download My A4 Report</button></div>
-  <p id="dailyA4Message" role="status" aria-live="polite" class="muted">Download a copy whenever you need it.</p>
-  <button type="button" id="dailyA4Done" class="approvedClose">Continue</button>
+  <img id="dailyA4Image" class="approvedPreview hide" alt="Your A4 daily output report — photos only"><div class="approvedActions" style="grid-template-columns:1fr"><button type="button" id="dailyA4Download" class="main" disabled>⬇ Save A4 Report as JPEG Image</button></div><label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" id="dailyA4Saved" disabled> I have saved the report image on my device.</label>
+  <p id="dailyA4Message" role="status" aria-live="polite" class="muted">Preparing your report…</p>
+  <button type="button" id="dailyA4Done" class="approvedClose" disabled>OK / Exit</button>
   <p class="muted">Your Head can already review your submission. Downloading the report does not mean approval.</p>
  </div>
 </div>
@@ -1439,19 +1439,45 @@ async function buildLeaderJpegBlob(l,day){
 }
 
 // Leader-owned A4 export: unlocked only when every active task is server-confirmed.
-let leaderExportPreviewUrl='';
+let leaderExportPreviewUrl='',dailyA4Blob=null,dailyA4PreviewUrl='',dailyA4Context=null;
 function dailyA4Key(l,day){return 'vg-daily-a4-started:'+l.id+':'+day}
+async function prepareDailyA4(){
+ const context=dailyA4Context;
+ if(!context)return;
+ const button=$('dailyA4Download'),message=$('dailyA4Message');
+ button.disabled=true;button.textContent='Preparing A4 image…';
+ message.textContent='Collecting saved photo evidence…';
+ try{
+  const blob=await buildLeaderJpegBlob(context.leader,context.day);
+  if(dailyA4Context!==context)return;
+  dailyA4Blob=blob;
+  if(dailyA4PreviewUrl)URL.revokeObjectURL(dailyA4PreviewUrl);
+  dailyA4PreviewUrl=URL.createObjectURL(blob);
+  $('dailyA4Image').src=dailyA4PreviewUrl;
+  $('dailyA4Image').classList.remove('hide');
+  button.textContent='⬇ Save A4 Report as JPEG Image';
+  message.textContent='Save the image below. On iPhone, you may also touch and hold the preview to save it.';
+ }catch(error){
+  if(dailyA4Context!==context)return;
+  button.textContent='Retry preparing report';
+  message.textContent='⚠ Could not prepare report: '+error.message;
+ }finally{if(dailyA4Context===context)button.disabled=false}
+}
 function showDailyA4Reminder(){
  if(mode!=='leader'||!$('dailyA4Popup').classList.contains('hide'))return;
  const l=data.leaders[0],day=$('myDay').value;
- if(!l||!day)return;
+ if(!l||day!==today())return;
  const count=taskSubmission(l.id,day);
  if(count.total<1||count.submitted!==count.total||count.received!==count.total)return;
  if(sessionStorage.getItem(dailyA4Key(l,day)))return;
+ dailyA4Context={leader:l,day};dailyA4Blob=null;
  $('dailyA4Info').textContent=l.name+' · '+day+' · '+count.total+'/'+count.total+' tasks with saved proof.';
- $('dailyA4Message').textContent='Download the A4 JPEG, save it on your device, then send it with your time-out.';
- $('dailyA4Done').disabled=false;
+ $('dailyA4Image').classList.add('hide');
+ $('dailyA4Saved').checked=false;$('dailyA4Saved').disabled=true;
+ $('dailyA4Done').disabled=true;
+ $('dailyA4Popup').style.zIndex='10001';
  $('dailyA4Popup').classList.remove('hide');
+ prepareDailyA4();
 }
 function updateLeaderExportState(counts){
  const button=$('leaderSaveA4'),hint=$('leaderExportHint');
@@ -1484,9 +1510,7 @@ async function saveMyLeaderA4(){
   $('leaderExportImage').src=leaderExportPreviewUrl;
   preview.classList.remove('hide');
   downloadLeaderBlob(blob,actual,day);
-  sessionStorage.setItem(dailyA4Key(actual,day),'1');
-  $('dailyA4Done').disabled=false;
-  $('dailyA4Message').textContent='✓ Download started. Check that the report was saved, then send it with your time-out.';
+
   message.textContent='✓ A4 JPEG prepared and download started. On iPhone, you can also touch and hold the preview to Save to Photos.';
  }catch(error){
   message.textContent='⚠ Unable to save yet: '+error.message;
@@ -1497,8 +1521,23 @@ async function saveMyLeaderA4(){
  }
 }
 $('leaderSaveA4').onclick=saveMyLeaderA4;
-$('dailyA4Download').onclick=async()=>{const b=$('dailyA4Download');b.disabled=true;try{await saveMyLeaderA4()}finally{b.disabled=false}};
-$('dailyA4Done').onclick=()=>{if($('dailyA4Done').disabled)return;$('dailyA4Popup').classList.add('hide')};
+$('dailyA4Download').onclick=()=>{
+ if(!dailyA4Blob){prepareDailyA4();return}
+ try{
+  downloadLeaderBlob(dailyA4Blob,dailyA4Context.leader,dailyA4Context.day);
+  $('dailyA4Saved').disabled=false;
+  $('dailyA4Message').textContent='Download started. Verify the JPEG is saved, then tick the confirmation and press OK / Exit.';
+ }catch(error){$('dailyA4Message').textContent='Unable to download: '+error.message}
+};
+$('dailyA4Saved').onchange=()=>{$('dailyA4Done').disabled=!$('dailyA4Saved').checked};
+$('dailyA4Done').onclick=()=>{
+ if($('dailyA4Done').disabled||!dailyA4Context||!$('dailyA4Saved').checked)return;
+ sessionStorage.setItem(dailyA4Key(dailyA4Context.leader,dailyA4Context.day),'1');
+ $('dailyA4Popup').classList.add('hide');
+ $('dailyA4Image').removeAttribute('src');
+ if(dailyA4PreviewUrl)URL.revokeObjectURL(dailyA4PreviewUrl);
+ dailyA4PreviewUrl='';dailyA4Blob=null;dailyA4Context=null;
+};
 
 function leaderJpegFilename(l,day){return 'Varda_Leader_'+l.name.replace(/[^a-z0-9]+/gi,'_').slice(0,50)+'_'+day+'_Complete.jpg'}
 function downloadLeaderBlob(blob,l,day){
@@ -1694,7 +1733,7 @@ $('monthReport').onclick=async()=>{try{let month=$('day').value.slice(0,7),from=
 if(mode==='leader'){$('headLogin').classList.add('hide');$('leaderView').classList.remove('hide');$('sessionTitle').textContent='Leader Personal Dashboard';if(!leaderToken){$('myName').textContent='Missing personal link key';$('myMessage').textContent='Ask your Head to send your complete link.'}else load();}
 else if(isViewer&&ceoToken){$('headLogin').classList.add('hide');$('headView').classList.remove('hide');$('sessionTitle').textContent='CEO • View-Only Reports';load()}
 else if(headToken)openHead();
-window.addEventListener('beforeunload',e=>{if(hasUnsavedChanges()){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(hasUnsavedChanges()||!$('dailyA4Popup').classList.contains('hide')){e.preventDefault();e.returnValue=''}});
 setInterval(()=>{if(mode==='leader'&&leaderToken&&$('myDay').value!==today()&&!hasUnsavedChanges()&&!document.querySelector('input:focus,textarea:focus,select:focus')){$('myDay').value=today();load(true);say('New day: checklist reset for '+today()+'. Older reports remain saved.');return;}if(mode==='leader'&&leaderToken||mode==='head'&&(headToken||isViewer&&ceoToken)){
  // Background sync updates counters/photos without rebuilding native iOS input elements.
  quietLiveRefresh();
